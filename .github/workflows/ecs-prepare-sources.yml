@@ -1,0 +1,58 @@
+name: Prepare applied sources for ECS work
+
+on:
+  push:
+    branches:
+      - 'arena/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout current revision
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '25'
+          cache: gradle
+      - name: Configure Git
+        run: |
+          git config --global user.email "no-reply@github.com"
+          git config --global user.name "GitHub Actions"
+      - name: Apply upstream and Leaf patches
+        run: ./gradlew applyAllPatches --stacktrace --no-daemon
+      - name: Package applied sources and Git histories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ecs-source-artifacts
+          for entry in 'minecraft:leaf-server/src/minecraft/java' 'paper:paper-server' 'api:paper-api'; do
+            name=${entry%%:*}
+            repo=${entry#*:}
+            if [[ ! -e "$repo/.git" ]]; then
+              echo "Missing applied Git repository: $repo" >&2
+              exit 1
+            fi
+            git -C "$repo" status --short
+            git -C "$repo" bundle create "$GITHUB_WORKSPACE/ecs-source-artifacts/$name.bundle" --all
+            git -C "$repo" rev-parse HEAD > "ecs-source-artifacts/$name-head.txt"
+          done
+          # Keep the checked-out sources as well: git bundles do not include untracked files.
+          tar --exclude=.git -czf ecs-source-artifacts/applied-sources.tar.gz \
+            leaf-server/src/minecraft/java paper-server paper-api
+      - name: Upload applied source snapshot
+        uses: actions/upload-artifact@v7
+        with:
+          name: ecs-applied-sources-${{ github.run_id }}
+          path: ecs-source-artifacts/
+          if-no-files-found: error
+          retention-days: 3

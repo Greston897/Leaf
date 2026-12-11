@@ -22,18 +22,19 @@ public final class BlockAreaUtils {
         int depth = maxZ - minZ + 1;
         int size = width * height * depth;
         BlockPos[] result = new BlockPos[size];
+        // Preserve the original row allocation's failure for overflowing dimensions.
+        if (width < 0 && height > 0 && depth > 0) {
+            throw new NegativeArraySizeException(Integer.toString(width));
+        }
 
         int index = 0;
         for (int y = 0; y < height; y++) {
             int currentY = minY + y;
             for (int z = 0; z < depth; z++) {
                 int currentZ = minZ + z;
-                BlockPos[] xChunk = new BlockPos[width];
                 for (int x = 0; x < width; x++) {
-                    xChunk[x] = new BlockPos(minX + x, currentY, currentZ);
+                    result[index++] = new BlockPos(minX + x, currentY, currentZ);
                 }
-                System.arraycopy(xChunk, 0, result, index, width);
-                index += width;
             }
         }
         return result;

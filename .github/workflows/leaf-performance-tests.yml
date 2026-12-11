@@ -1,0 +1,70 @@
+name: Leaf performance regression checks
+
+on:
+  pull_request:
+    branches: ["ver/26.3"]
+  workflow_dispatch:
+    inputs:
+      run_microbenchmark:
+        description: "Run the diagnostic allocation microbenchmark (not server MSPT)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '25'
+          cache: gradle
+      - name: Configure Git for Paperweight
+        run: |
+          git config --global user.email "no-reply@github.com"
+          git config --global user.name "GitHub Actions"
+      - name: Test the MSPT comparison tool
+        run: python3 -m unittest discover -s scripts/tests -p 'test_compare_mspt.py'
+      - name: Apply patches
+        run: ./gradlew applyAllPatches --stacktrace --no-daemon
+      - name: Run Leaf correctness tests and optional microbenchmark
+        env:
+          LEAF_RUN_MICROBENCHMARK: ${{ github.event_name == 'workflow_dispatch' && inputs.run_microbenchmark && 'true' || 'false' }}
+        run: ./gradlew :leaf-server:test --tests org.bukkit.support.suite.LeafTestSuite --rerun-tasks --stacktrace --no-daemon
+      - name: Verify that the expected tests were discovered
+        env:
+          LEAF_RUN_MICROBENCHMARK: ${{ github.event_name == 'workflow_dispatch' && inputs.run_microbenchmark && 'true' || 'false' }}
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          files = glob.glob('leaf-server/build/test-results/test/TEST-*.xml')
+          classes = {case.get('classname', '') for path in files for case in ET.parse(path).iter('testcase')}
+          expected = {'net.minecraft.leaf.BlockAreaUtilsTest', 'net.minecraft.leaf.KDTreeRegressionTest'}
+          if os.environ['LEAF_RUN_MICROBENCHMARK'] == 'true':
+              expected.update({'net.minecraft.leaf.BlockAreaAllocationBenchmarkTest', 'net.minecraft.leaf.KDTreeAllocationBenchmarkTest'})
+          missing = expected - classes
+          if missing:
+              raise SystemExit('Expected tests not discovered: ' + ', '.join(sorted(missing)))
+          PY
+      - name: Package the standalone MSPT sampling plugin
+        run: |
+          mkdir -p performance-artifacts
+          jar --create --file performance-artifacts/LeafMsptSampler.jar \
+            -C leaf-server/build/classes/java/test org/dreeam/leaf/benchmark/MsptSamplerPlugin.class \
+            -C leaf-server/src/test/resources/mspt-sampler plugin.yml
+      - name: Upload test results and sampler
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: leaf-performance-${{ github.run_id }}
+          path: |
+            leaf-server/build/test-results/test/*.xml
+            performance-artifacts/LeafMsptSampler.jar
+          if-no-files-found: warn

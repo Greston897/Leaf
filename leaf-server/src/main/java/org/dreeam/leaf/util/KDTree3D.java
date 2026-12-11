@@ -4,7 +4,7 @@ public final class KDTree3D {
 
     private static final double[] EMPTY_DOUBLES = {};
     private static final int[] EMPTY_INTS = {};
-    private static final Node[] EMPTY_NODES = {};
+    private static final boolean[] EMPTY_BOOLEANS = {};
     private static final boolean ENABLE_FMA = LeafConstants.ENABLE_FMA;
 
     private static final int INITIAL_CAPACITY = 8;
@@ -12,7 +12,12 @@ public final class KDTree3D {
     /// indicate empty on [#search]
     /// indicate leaf node on [#nrl]
     private static final int SENTINEL = -1;
-    private Node[] stack = EMPTY_NODES;
+    // Reused primitive build stack: no per-node objects on each rebuild.
+    private int[] stackParent = EMPTY_INTS;
+    private int[] stackOffset = EMPTY_INTS;
+    private int[] stackLength = EMPTY_INTS;
+    private int[] stackDepth = EMPTY_INTS;
+    private boolean[] stackLeft = EMPTY_BOOLEANS;
     private int[] search = EMPTY_INTS;
     /// [#SENTINEL] for leaf / right node index for internal
     private int[] nrl = EMPTY_INTS;
@@ -36,34 +41,40 @@ public final class KDTree3D {
 
         int st = 0;
         ensureConstruct(st);
-        stack[st++] = new Node(SENTINEL, false, 0, indices.length, 0);
+        pushNode(st++, SENTINEL, false, 0, indices.length, 0);
         int nodeLen = 0;
         while (st != 0) {
             ensureNode(nodeLen);
-            final Node n = stack[--st];
+            --st;
+            // Pop every field before pushing: the children reuse this stack slot.
+            final int parent = stackParent[st];
+            final boolean left = stackLeft[st];
+            final int offset = stackOffset[st];
+            final int len = stackLength[st];
+            final int depth = stackDepth[st];
             final int curr = nodeLen++;
-            if (n.len() <= 1) {
-                final int p = indices[n.offset()];
+            if (len <= 1) {
+                final int p = indices[offset];
                 nrl[curr] = SENTINEL;
                 nxl[curr] = coords[0][p];
                 nyl[curr] = coords[1][p];
                 nzl[curr] = coords[2][p];
                 nil[curr] = p;
             } else {
-                final int axis = (n.depth()) % 3;
-                final int med = (n.len() - 1) / 2;
-                final int k = n.offset() + med;
+                final int axis = depth % 3;
+                final int med = (len - 1) / 2;
+                final int k = offset + med;
                 final double[] coord = coords[axis];
-                PartialSort.nthElement(indices, coord, n.offset(), n.offset() + n.len() - 1, k);
+                PartialSort.nthElement(indices, coord, offset, offset + len - 1, k);
 
                 nxl[curr] = coord[indices[k]];
 
                 ensureConstruct(st);
-                stack[st++] = new Node(curr, false, n.offset() + med + 1, n.len() - med - 1, n.depth() + 1);
-                stack[st++] = new Node(curr, true, n.offset(), med + 1, n.depth() + 1);
+                pushNode(st++, curr, false, offset + med + 1, len - med - 1, depth + 1);
+                pushNode(st++, curr, true, offset, med + 1, depth + 1);
             }
-            if (n.parent() != SENTINEL) {
-                nrl[n.parent()] = n.left() ? SENTINEL : curr;
+            if (parent != SENTINEL) {
+                nrl[parent] = left ? SENTINEL : curr;
             }
         }
 
@@ -78,13 +89,24 @@ public final class KDTree3D {
     }
 
     private void ensureConstruct(final int st) {
-        if (st != stack.length && st + 1 != stack.length) {
+        if (st + 1 < stackParent.length) {
             return;
         }
-        final int newLen = stack.length + 2;
-        final Node[] b = new Node[Math.max(INITIAL_CAPACITY, newLen + (newLen >> 1))];
-        System.arraycopy(stack, 0, b, 0, st);
-        stack = b;
+        final int newLen = stackParent.length + 2;
+        final int capacity = Math.max(INITIAL_CAPACITY, newLen + (newLen >> 1));
+        stackParent = java.util.Arrays.copyOf(stackParent, capacity);
+        stackOffset = java.util.Arrays.copyOf(stackOffset, capacity);
+        stackLength = java.util.Arrays.copyOf(stackLength, capacity);
+        stackDepth = java.util.Arrays.copyOf(stackDepth, capacity);
+        stackLeft = java.util.Arrays.copyOf(stackLeft, capacity);
+    }
+
+    private void pushNode(final int index, final int parent, final boolean left, final int offset, final int len, final int depth) {
+        stackParent[index] = parent;
+        stackLeft[index] = left;
+        stackOffset[index] = offset;
+        stackLength[index] = len;
+        stackDepth[index] = depth;
     }
 
     private void ensureNode(final int preserve) {
@@ -263,6 +285,4 @@ public final class KDTree3D {
         return nearest;
     }
 
-    private record Node(int parent, boolean left, int offset, int len, int depth) {
-    }
 }

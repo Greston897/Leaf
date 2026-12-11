@@ -1,0 +1,5 @@
+name: LeafMsptSampler
+version: '1.0'
+main: org.dreeam.leaf.benchmark.MsptSamplerPlugin
+api-version: '26.3'
+description: Records Paper's five-second tick-time samples for performance experiments.
